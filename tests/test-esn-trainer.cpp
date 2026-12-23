@@ -1,5 +1,5 @@
-// Checks examples/esn-scratch, the ESN written on the C++11 standard library
-// alone, against known answers, against ggml's formats, and against
+// Checks tools/esn, the ESN trainer and runtime written on the C++11 standard
+// library alone, against known answers, against ggml's formats, and against
 // llama.cpp's ESN graph and llama_esn_* API:
 //   A  spectral radius of matrices whose eigenvalues are known
 //   B  ridge regression solves the normal equations; a singular system is refused
@@ -19,7 +19,7 @@
 #undef NDEBUG
 #endif
 
-#include "../examples/esn-scratch/esn-scratch.h"
+#include "../tools/esn/esn.h"
 
 #include "llama.h"
 #include "ggml.h"
@@ -28,7 +28,7 @@
 #include <cassert>
 #include <filesystem>
 
-using namespace esn_scratch;
+using namespace esn;
 
 static std::string tmp(const char * name) {
     return (std::filesystem::temp_directory_path() / name).string();
@@ -61,7 +61,7 @@ static void write_bytes(const std::string & path, const std::vector<uint8_t> & d
 static llama_model * load_llama(const std::string & path) {
     ggml_backend_dev_t none[] = { nullptr };
     llama_model_params mp = llama_model_default_params();
-    mp.devices         = none;  // CPU: the rounding esn-scratch reproduces
+    mp.devices         = none;  // CPU: the rounding tools/esn reproduces
     mp.use_extra_bufts = false; // repacked kernels round activations their own way
     llama_model * lm = llama_model_load_from_file(path.c_str(), mp);
     assert(lm);
@@ -101,7 +101,7 @@ static model small_model(uint32_t act, bool extras, uint32_t res_type, uint64_t 
     return m;
 }
 
-// Steps the model on `tokens` in esn-scratch and in llama.cpp (one token at
+// Steps the model on `tokens` in tools/esn and in llama.cpp (one token at
 // a time). Returns the largest relative logit difference over the first
 // `exact_steps` steps; bits/token of each over all of them in *bits_*.
 static float compare_llama(const model & m, const std::string & path, const std::vector<int32_t> & tokens,
@@ -135,8 +135,8 @@ int main() {
     llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
     llama_backend_init();
     ggml_backend_load_all();
-    const std::string path  = tmp("test-esn-scratch.gguf");
-    const std::string path2 = tmp("test-esn-scratch-2.gguf");
+    const std::string path  = tmp("test-esn-trainer.gguf");
+    const std::string path2 = tmp("test-esn-trainer-2.gguf");
     thread_pool pool3(3);
 
     // A
@@ -630,7 +630,7 @@ int main() {
         reg = -1.0;
         config_from_json(config_to_json(c, 9, -1.0), back, seed, reg);
         assert(reg == -1.0);
-        // as scripts/esn_training.py writes it
+        // as the former Python trainer wrote it
         config_from_json("{\"vocab_size\": 256, \"reservoir_size\": 64, \"leaking_rate\": 0.5, \"bidirectional\": false, "
                          "\"tokenizer\": \"byte\", \"regularization\": 1e-06}", back, seed, reg);
         assert(back.n_res == 64 && back.leaking_rate == 0.5f && reg == 1e-6);
@@ -652,6 +652,6 @@ int main() {
     std::filesystem::remove(path);
     std::filesystem::remove(path2);
     llama_backend_free();
-    printf("test-esn-scratch: PASSED (A..K)\n");
+    printf("test-esn-trainer: PASSED (A..K)\n");
     return 0;
 }

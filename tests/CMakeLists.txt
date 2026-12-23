@@ -138,8 +138,8 @@ if (LLAMA_LLGUIDANCE)
     llama_build_and_test(test-grammar-llguidance.cpp ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-llama-bpe.gguf)
 endif ()
 
-# the dependency-free trainer in examples/esn-scratch against llama.cpp
-llama_build_and_test(test-esn-scratch.cpp)
+# the C++11 ESN trainer and runtime in tools/esn, against llama.cpp
+llama_build_and_test(test-esn-trainer.cpp)
 
 if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
     # these tests are disabled on Windows because they use internal functions not exported with LLAMA_API (when building with shared libraries)

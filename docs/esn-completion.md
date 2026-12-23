@@ -59,7 +59,7 @@ sign off on criteria 1–4, 6, 7 by inspection of the file set; criterion
 | Tensors load with correct shapes | `src/llama-model.cpp` (`llm_load_tensors` ESN branch) | `ggml_mul_mat` semantics respected — `ne[0]` is the contracted axis for each weight |
 | Recurrent memory sized correctly | `src/llama-hparams.cpp` | `n_embd_s()` returns `esn_reservoir_size` for `LLM_ARCH_ESN` |
 
-**Verified by**: `test-esn.cpp` test 7 (`n_embd_s()` correctness); loading a 2048-neuron GGUF produced by `scripts/esn_training.py`.
+**Verified by**: `test-esn.cpp` test 7 (`n_embd_s()` correctness); loading a 2048-neuron GGUF produced by `llama-esn train` (`tools/esn`).
 
 ### 3. Forward pass works for both single-token and multi-token prompts
 
@@ -87,12 +87,12 @@ different seeds and hyperparameters).
 
 | Requirement | Satisfied by | Evidence |
 |---|---|---|
-| GGUF writer matches loader | `scripts/esn_training.py` | Uses official `gguf.GGUFWriter`; tensor shapes match `ggml_mul_mat` layout |
-| Byte-level tokenizer is attached | `scripts/esn_training.py` | `--tokenizer byte` emits 256-token RWKV-style vocab so `llama-cli -p "text"` works |
-| Real text can be used as data | `scripts/esn_training.py` | `--train-data <file>` loads a text corpus and makes rolling windows |
-| Ridge regression trains W_out | `scripts/esn_training.py` | Teacher-forced states → closed-form `W_out = Y·Xᵀ·(X·Xᵀ + α·I)⁻¹` |
+| GGUF writer matches loader | `tools/esn/esn.h` (`save_gguf`) | GGUF v3 written from first principles; `tests/test-esn-trainer.cpp` loads every variant in llama.cpp and compares logits |
+| Byte-level tokenizer is attached | `tools/esn/esn.h` | `--tokenizer byte` (default) emits the 256-token RWKV-style vocab so `llama-cli -p "text"` works |
+| Real text can be used as data | `llama-esn train <file> <model.gguf>` | the file is cut into sequences that each start from the zero state |
+| Ridge regression trains W_out | `tools/esn/esn.h` (`train`) | Teacher-forced states → `W_out = Yᵀ X (Xᵀ X + λI)⁻¹` by Cholesky, λ and the softmax temperature chosen on held-out sequences |
 
-**Verified by**: trained a 2048-neuron ESN on 82 kB of this repo's own markdown; ridge accuracy 0.5216 on 112 000 teacher-forced samples; the resulting GGUF loads via the standard `llama_model_load_from_file` path.
+**Verified by**: `llama-esn train` on 122 kB of this repo's markdown (README.md, docs/esn.md, docs/build.md, docs/esllm-roadmap.md, CLAUDE.md), R=2048, 42 s on 4 cores: 4.50 bits/byte and 40.3 % argmax accuracy on its held-out sequences; the GGUF loads via `llama_model_load_from_file`, passes `test-esn-inference` (A..J), and scores 4.71 bits/byte on DTECHO.md in `test-esn-perplexity`. `tests/test-esn-trainer.cpp` (CTest) checks the trainer against closed-form solutions and llama.cpp.
 
 ### 5. Inference beats the uniform baseline on real text (non-toy)
 
@@ -120,10 +120,11 @@ spectral radii, leaking rates, and sparsities. The forward pass is
 numerically correct, not luck.
 
 These models predate readout calibration. With the calibrated readout and
-held-out λ selection now in `scripts/esn_training.py`, held-out entropy on a
-9 602-byte held-out file is 5.77 bits/byte at R=2048 and 5.65 bits/byte at
-R=8192, at equal or better argmax accuracy; see "Measured Effect of the Training
-and Inference Optimizations" in `docs/esn.md`.
+held-out λ selection, held-out entropy on a 9 602-byte held-out file was 5.77
+bits/byte at R=2048 and 5.65 bits/byte at R=8192, at equal or better argmax
+accuracy; see "Measured Effect of the Training and Inference Optimizations"
+in `docs/esn.md`. The current trainer, `llama-esn`, reaches 4.71 bits/byte on
+DTECHO.md at R=2048 (criterion 4).
 
 ### 6. Documentation describes what's shipped
 

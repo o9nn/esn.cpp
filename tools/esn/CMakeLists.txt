@@ -1,5 +1,5 @@
-set(TARGET llama-esn-scratch)
-add_executable(${TARGET} esn-scratch.cpp)
+set(TARGET llama-esn)
+add_executable(${TARGET} esn.cpp)
 install(TARGETS ${TARGET} RUNTIME)
 # the C++11 standard library and threads, nothing else: keep it that way
 target_link_libraries(${TARGET} PRIVATE Threads::Threads)

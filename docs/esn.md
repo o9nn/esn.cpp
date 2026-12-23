@@ -105,7 +105,7 @@ The ESN forward pass (`llm_build_esn` in `src/llama-model.cpp`) consists of:
    `llama_memory_recurrent_context::get_s_l(0)` and `build_rs()`
 4. **Recurrent Projection**: `W_res * x(t)`, added to the input drive
 5. **Activation**: Apply the selected activation (`esn_activation_type`:
-   tanh, sigmoid, or leaky ReLU with slope 0.01, matching the training script)
+   tanh, sigmoid, or leaky ReLU with slope 0.01, matching the trainer)
 6. **Leaky Integration**: `x(t+1) = (1-α)*x(t) + α*f(...)` (skipped when α = 1)
 7. **State Storage**: `ggml_cpy` new state back to `esn_states_all` at
    `kv_head * reservoir_size`
@@ -122,11 +122,11 @@ The ESN forward pass (`llm_build_esn` in `src/llama-model.cpp`) consists of:
 
 Notes on features that live outside the inference path:
 
-- **`esn_noise_level`**: injected into the reservoir update during Python
-  training (`scripts/esn_training.py`) for regularization; omitted from the
+- **`esn_noise_level`**: injected into the reservoir update while training
+  (`llama-esn train --noise-level`) for regularization; omitted from the
   deterministic inference graph
 - **`esn_bidirectional`**: not supported. Inference is causal, and the
-  training script rejects `--bidirectional` and the loader refuses a GGUF
+  trainer rejects `--bidirectional` and the loader refuses a GGUF
   that sets it
 - **`esn_spectral_radius`, `esn_sparsity`**: baked into the reservoir
   weight matrix at training time; the inference graph does not need to see
@@ -254,8 +254,8 @@ ESNs exhibit favorable scaling properties:
 
 ### Current Limitations
 
-1. **Training**: models are trained offline, with `examples/esn-scratch` (C++11, no
-   dependencies) or `scripts/esn_training.py`; at runtime only the readout adapts
+1. **Training**: models are trained offline with `llama-esn` (`tools/esn`, C++11,
+   no dependencies); at runtime only the readout adapts
 2. **Initialization**: Reservoir weights should satisfy echo state property
 3. **Hyperparameter Sensitivity**: Performance depends critically on spectral radius
 4. **Limited Context**: No explicit attention mechanism for long-range dependencies
@@ -271,7 +271,7 @@ ESNs exhibit favorable scaling properties:
 6. **No bidirectional reservoirs**: the readout predicts the next token, and
    at position t a backward pass has already read it, so backward-pass
    states would leak the target into training and validation while
-   inference runs forward only. `esn_training.py` rejects `--bidirectional`
+   inference runs forward only. `llama-esn` rejects `--bidirectional`
    and `"bidirectional": true` configs, and the loader refuses GGUF files
    that set `esn.bidirectional`.
 7. **One reservoir**: `esn.n_levels` > 1, `esn.lateral_links` and
@@ -314,17 +314,13 @@ The full pipeline from an untrained reservoir to running inference:
 ```bash
 # 1. Train (or just initialize) an ESN model and export as GGUF.
 #    See "Training ESN Models" below for all flags.
-python scripts/esn_training.py \
-    --reservoir-size 1024 \
-    --spectral-radius 0.95 \
-    --leaking-rate 0.3 \
-    --activation tanh \
-    --train-data corpus.txt \
-    --output esn-model.gguf
-
-# 2. Build llama-cli (and the ESN inference smoke test).
 cmake -B build
-cmake --build build -j --target llama-cli test-esn-inference
+cmake --build build -j --target llama-esn llama-cli test-esn-inference
+build/bin/llama-esn train corpus.txt esn-model.gguf \
+    --reservoir-size 1024 --spectral-radius 0.95 --leaking-rate 0.3 --activation tanh
+
+# 2. Generate text with llama.cpp.
+build/bin/llama-cli -m esn-model.gguf -p "The reservoir" -no-cnv
 
 # 3. Verify the pipeline on raw token IDs (no tokenizer needed).
 build/bin/test-esn-inference esn-model.gguf
@@ -332,7 +328,7 @@ build/bin/test-esn-inference esn-model.gguf
 
 ### Tokenizer
 
-`scripts/esn_training.py` writes a 256-token byte-level tokenizer by
+`llama-esn` writes a 256-token byte-level tokenizer by
 default (the `--tokenizer byte` mode), using the RWKV-style escape format
 llama.cpp supports. Any input string is split into its UTF-8 bytes and
 each byte becomes its own token, which gives:
@@ -346,13 +342,12 @@ each byte becomes its own token, which gives:
 For non-text sequence-learning use cases (where the ESN is driven with
 raw token IDs via `llama_batch_get_one`, as in
 `tests/test-esn-inference.cpp`), pass `--tokenizer none` to write no text
-tokenizer (tokenizer model `no_vocab`). The model loads but `llama-cli -p
-"..."` will not work on it.
+tokenizer (tokenizer model `no_vocab`), with any `--vocab-size`, and train on
+token IDs with `--data-format u16` or `u32`. The model loads but `llama-cli
+-p "..."` will not work on it.
 
-Switching to a larger pretrained tokenizer (SPM/BPE) is a straightforward
-extension of `_write_tokenizer()` — call `writer.add_tokenizer_model(...)`,
-`writer.add_token_list(...)`, `writer.add_token_scores(...)`, and
-`writer.add_token_types(...)` with the data from any compatible GGUF.
+A larger pretrained tokenizer (SPM/BPE) would be written by `save_gguf` in
+`tools/esn/esn.h`, next to the byte tokenizer.
 
 ### Hyperparameter split: inference-time vs training-time
 
@@ -373,9 +368,12 @@ ctest --test-dir build -R test-esn --verbose
 
 # End-to-end inference smoke test (loads a real GGUF, runs llama_decode)
 cmake --build build --target test-esn-inference
-python scripts/esn_training.py --init-only --reservoir-size 128 \
-    --vocab-size 1024 --embedding-dim 64 --output /tmp/esn-smoke.gguf
+build/bin/llama-esn init /tmp/esn-smoke.gguf --reservoir-size 128 \
+    --tokenizer none --vocab-size 1024 --embedding-dim 64
 build/bin/test-esn-inference /tmp/esn-smoke.gguf
+
+# The trainer and runtime against llama.cpp (a CTest)
+ctest --test-dir build -R test-esn-trainer
 ```
 
 Static test coverage (`tests/test-esn.cpp`):
@@ -399,73 +397,55 @@ End-to-end inference coverage (`tests/test-esn-inference.cpp`):
 
 ## Training ESN Models
 
-Two trainers write the same GGUF format:
-
-- `examples/esn-scratch`: C++11 and the standard library only, see its
-  [README](../examples/esn-scratch/README.md). It also runs, evaluates and
-  adapts models (`learn`: predict each token, then learn it) and reads
-  F16/Q8_0/Q4_0 files, including those of `llama-quantize`
-- `scripts/esn_training.py`: needs numpy
+`llama-esn` (`tools/esn`) trains models: a C++11 program that uses only the
+standard library. Its [README](../tools/esn/README.md) lists every option.
 
 ```bash
-build/bin/llama-esn-scratch train corpus.txt model.gguf --reservoir-size 1024
+cmake --build build --target llama-esn
+
+# byte-level next-token prediction on a text file
+build/bin/llama-esn train corpus.txt model.gguf --reservoir-size 1024
+
+# W_res stored as Q4_0 (or f16, q8_0); the readout is trained on the rounded reservoir
+build/bin/llama-esn train corpus.txt model.gguf --reservoir-size 8192 --outtype q4_0
+
+# sample by sample: recursive least squares, or SGD on cross-entropy
+build/bin/llama-esn train corpus.txt model.gguf --online --online-mode rls
+
+# random weights only
+build/bin/llama-esn init untrained.gguf --reservoir-size 2048
 ```
 
-The rest of this section describes the Python utility:
-
-```bash
-# Install dependencies
-pip install numpy
-
-# Basic training on a text file (byte-level next-token prediction);
-# --train-data is required unless --init-only
-python scripts/esn_training.py --reservoir-size 1024 --train-data corpus.txt --output model.gguf
-
-# With custom configuration
-python scripts/esn_training.py --config esn_config.json --output trained.gguf
-
-# Initialize without training (creates random weights)
-python scripts/esn_training.py --init-only --reservoir-size 2048 --output untrained.gguf
-```
-
-### Training Parameters
-
-| Parameter | Flag | Default | Description |
-|-----------|------|---------|-------------|
-| Vocabulary Size | `--vocab-size` | 256 | Token vocabulary size (256 for the byte tokenizer) |
-| Embedding Dim | `--embedding-dim` | 512 | Input embedding dimension |
-| Reservoir Size | `--reservoir-size` | 1024 | Number of reservoir neurons |
-| Spectral Radius | `--spectral-radius` | 0.95 | Reservoir stability parameter |
-| Sparsity | `--sparsity` | 0.1 | Reservoir connectivity fraction |
-| Leaking Rate | `--leaking-rate` | 0.3 | Memory vs adaptation trade-off |
-| Regularization | `--regularization` | 1e-6 | Ridge regression lambda |
-| Washout | `--washout` | 100 | Initial timesteps to discard |
-| Validation split | `--val-fraction` | 0.1 | Sequences held out to pick lambda and fit the temperature |
-| Lambda search | `--reg-grid` | (off) | Comma-separated lambdas, chosen by held-out NLL |
-| No calibration | `--no-calibrate` | (off) | Export raw ridge outputs as logits |
-| No input table | `--no-input-table` | (off) | Do not store `esn_input_table` (`n_vocab * reservoir_size` floats; inference then computes the input drive) |
-| Reservoir type | `--outtype` | `f32` | `f16`, `q8_0` or `q4_0` (16, 8.5 or 4.5 bits per weight) shrink the reservoir and its per-token read; the quantized types need a reservoir size that is a multiple of 32 |
+The same program evaluates (`eval`), samples (`generate`), benchmarks
+(`bench`) and adapts models (`learn`: predict each token, then learn it), and
+reads F16/Q8_0/Q4_0 files, including those `llama-quantize` writes.
 
 ### Training Process
 
-ESN training uses ridge regression on output weights only:
+Only the readout is trained:
 
-1. **Initialization**: Random reservoir and input weights (fixed). The
-   reservoir is rescaled to the target spectral radius, computed exactly up
-   to R=2048 and estimated with a 128-step Arnoldi iteration above that
-   (`np.linalg.eigvals` is O(R³) and took longer than training at R=8192).
-2. **State Collection**: Run input sequences through the reservoir in
-   batches (one matrix-matrix product per timestep for the whole batch),
-   accumulating `XᵀX` and `XᵀY` without materializing `X`
-3. **Ridge Regression**: `W_out = Y^T * X * (X^T * X + λI)^(-1)`; with
-   `--reg-grid`, the λ with the lowest held-out NLL is used
+1. **Initialization**: random input weights and a sparse random reservoir,
+   rescaled to the target spectral radius. The radius comes from up to 200
+   Arnoldi steps followed by shifted QR on the Hessenberg matrix (exact up to
+   200 neurons; the outermost eigenvalues converge first above that).
+2. **State collection**: the text is cut into sequences of `--seq-length`
+   tokens that each start from the zero state. Sequences run in parallel,
+   and `XᵀX` and `XᵀY` are accumulated without materializing `X`. The sums
+   do not depend on the number of threads.
+3. **Ridge regression**: `W_out = Yᵀ X (Xᵀ X + λI)⁻¹` by Cholesky, for each λ
+   of `--reg-grid`; the λ with the lowest held-out NLL is kept.
 4. **Calibration**: ridge regression to one-hot targets produces
    probability-scale outputs, so using them directly as logits gives a
    nearly uniform softmax. A single logit scale β is fitted on the
    held-out sequences (NLL is convex in β) and folded into `W_out`. It does
-   not change the argmax.
-5. **Refit and Export**: the readout is refit on training + held-out data
-   with the chosen λ and saved as GGUF for llama.cpp inference
+   not change the argmax. β is stored as `esn.output_temperature`.
+5. **Refit and export**: the readout is refit on training + held-out data
+   with the chosen λ and written as GGUF.
+
+`--online` replaces steps 3-5 with one update per sample: recursive least
+squares from the initial readout (with `--forgetting-factor`), then
+calibration as above, or SGD on cross-entropy, whose outputs are already
+logits.
 
 With `--outtype f16`, `q8_0` or `q4_0`, `W_res` is rounded to that type
 before state collection, so the readout is trained on the reservoir
@@ -475,15 +455,19 @@ model afterwards (as `llama-quantize` would) puts a different reservoir
 under the readout: at R=2048 that took held-out entropy from 4.77 to 6.86
 bits/byte, where training on the Q4_0 reservoir gives 4.78.
 
-ggml's CPU backend also rounds the state vector before each `W_res`
-product: to F16 for an F16 reservoir, and to Q8_0 blocks (`rint(x * 127 /
-amax)` per 32 values, with the scale stored as F16) for Q8_0 and Q4_0 ones.
-State collection rounds it the same way, so the Python validation numbers
-are what llama.cpp computes on CPU: logits agree to ~1e-6 for Q8_0 and Q4_0
-reservoirs, where unrounded states differed by ~5e-3 and changed the
-next-byte argmax at 2-22 % of positions. An F16 reservoir still differs by
-~1e-4 at some positions, where a state element sits on an F16 rounding
-boundary. Other backends round the vector their own way.
+ggml's CPU backend also rounds the vector of every matrix product: to F16
+for an F16 matrix, and to Q8_0 blocks (`rint(x * 127 / amax)` per 32 values,
+with the scale stored as F16) for Q8_0 and Q4_0 ones. `llama-esn` rounds it
+the same way, so a step's logits agree with llama.cpp's on CPU to ~1e-6.
+Because that rounding is a step function, a one-ulp difference that lands
+on a rounding boundary can move a state element by a whole step, after which
+the two trajectories differ while their loss stays the same (within 0.02
+bits/token over 2000 tokens in `tests/test-esn-trainer.cpp`). Other backends
+round the vector their own way.
+
+The measurements below were made with the earlier Python trainer
+(`scripts/esn_training.py`, since replaced by `llama-esn`). The inference
+numbers do not depend on the trainer.
 
 ### Measured Effect of the Training and Inference Optimizations
 
@@ -491,7 +475,7 @@ Byte-level models (`--tokenizer byte --embedding-dim 128 --spectral-radius
 0.9 --leaking-rate 0.3 --sparsity 0.1 --seq-length 256 --washout 32`)
 trained on ~86 kB of this repository's markdown and evaluated with
 `test-esn-perplexity` on a separate ~9.6 kB held-out file; 4-thread CPU.
-"Before" is the previous training script and graph builder.
+"Before" is the training script and graph builder before these changes.
 
 | | R=2048 before | R=2048 after | R=8192 before | R=8192 after | R=8192 after, F16 |
 |---|---:|---:|---:|---:|---:|
@@ -573,7 +557,7 @@ other than reading `W_res`:
 - **Graph nodes.** A decode step is a short chain of small ops, and each
   op ends with a barrier across threads. The input drive took up to seven
   of them (projection, scale, two bias adds, feedback lookup, scale, add)
-  although it depends on the token alone; `scripts/esn_training.py` now
+  although it depends on the token alone; the trainer now
   stores it per token as `esn_input_table` (`--no-input-table` to omit it),
   and the graph reads it with one `get_rows`. A scale by 1 is also no
   longer emitted. For the default 256-token byte vocabulary the table adds
@@ -594,7 +578,7 @@ Most of this is the activation (pp512 +64 % and tg256 +27 % at R = 1024
 from it alone); the table adds 16-18 % to R = 1024 decoding and is within
 this machine's noise at R = 256. Logits move by rounding only (≤ 1.1e-6
 relative to the largest logit for F32 reservoirs; held-out perplexity and
-the C++/Python parity are unchanged).
+the parity with the trainer are unchanged).
 
 ### Quantized Reservoirs
 
@@ -622,7 +606,7 @@ bits/byte.
 The items below are a **separate research roadmap**, not pending work on
 the ESN runtime shipped in this fork. The ESN implementation described
 above (architecture registration, GGUF loader, graph builder, byte
-tokenizer, training script, three test binaries, docs) is complete per
+tokenizer, trainer, test binaries, docs) is complete per
 [`docs/esn-completion.md`](esn-completion.md); none of the items in this
 section are prerequisites for that completion.
 
@@ -701,7 +685,7 @@ model, and every other context on it, keep the checkpoint. Updates:
 | 1 RLS | recursively from the current W with forgetting f = `1 − decay_rate`: after k samples `min Σ f^(k−i) wᵢ‖T yᵢ − W xᵢ‖² + f^k λ‖W − W₀‖²`, keeping P = (f^k λI + Σ f^(k−i) w x xᵀ)⁻¹. With decay 0 it is ridge over every sample since the last restart; with decay > 0 the pull toward W₀ fades with the samples (use ridge for a fixed anchor) | O(R² + V·R) per sample, R² doubles of memory |
 | 2 SGD | one weighted cross-entropy step on softmax(W x) per sample, plus `regularization`·(W − W₀) | O(V·R) per sample |
 
-`T` is `esn.output_temperature`: `esn_training.py` fits `W_out` to one-hot
+`T` is `esn.output_temperature`: `llama-esn train` fits `W_out` to one-hot
 targets and folds the calibrated softmax temperature into it, so the
 exported readout is fit to `T · onehot` and ridge/RLS keep that scale. A
 readout without the key (SGD-trained or untrained) can only be adapted with
@@ -753,7 +737,7 @@ the rewind, singular-solve and LoRA rules.
 |-----------|--------|
 | Single-layer ESN inference | ✅ |
 | Parameter validation at load | ✅ |
-| Online RLS/SGD (Python) | ✅ |
+| Online RLS/SGD training (`llama-esn train --online`) | ✅ |
 | Online learning GGUF metadata | ✅ |
 | Feedback API + online readout updates (C, ridge/RLS/SGD) | ✅ |
 | Synchronous infer-train runtime loop (in a CLI/server) | 🔄 Phase 4 |

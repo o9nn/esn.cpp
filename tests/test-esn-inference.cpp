@@ -1,6 +1,6 @@
 // End-to-end ESN inference assertion test.
 //
-// Loads an ESN GGUF produced by scripts/esn_training.py and exercises the
+// Loads an ESN GGUF produced by llama-esn (tools/esn) and exercises the
 // public llama C API, then asserts a set of *numerical* properties of the
 // forward pass that go beyond "it compiled and ran":
 //

@@ -1,11 +1,11 @@
 // Train, run, adapt and evaluate Echo State Network language models with
-// nothing but the C++11 standard library. See esn-scratch.h and README.md.
+// nothing but the C++11 standard library. See esn.h and README.md.
 
-#include "esn-scratch.h"
+#include "esn.h"
 
 #include <chrono>
 
-using namespace esn_scratch;
+using namespace esn;
 
 static const char USAGE[] =
     "usage:\n"
@@ -18,7 +18,7 @@ static const char USAGE[] =
     "  %s bench    <model.gguf> [-n tokens]\n"
     "\n"
     "model options (train, init; default):\n"
-    "  --config file          (none)    JSON config (scripts/esn_training.py keys); later options override it\n"
+    "  --config file          (none)    JSON config (also those of the former Python trainer); later options override it\n"
     "  --save-config file     (none)    write the resulting config\n"
     "  --vocab-size n         (256)\n"
     "  --tokenizer t          (byte)    byte, or none (raw token IDs)\n"

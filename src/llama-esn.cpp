@@ -307,7 +307,7 @@ int32_t llama_esn_adapter::update(const llama_esn_online_params & p, int n_threa
     if (p.update_mode != 2) {
         if (temperature <= 0.0f) {
             LLAMA_LOG_ERROR("%s: least-squares updates need the scale the readout was fit to, and this "
-                    "model has no esn.output_temperature; re-export it with scripts/esn_training.py "
+                    "model has no esn.output_temperature; retrain it with llama-esn (tools/esn) "
                     "or use SGD (mode 2)\n", __func__);
             return -6;
         }

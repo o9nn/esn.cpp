@@ -16,7 +16,6 @@ if (EMSCRIPTEN)
 else()
     add_subdirectory(batched)
     add_subdirectory(embedding)
-    add_subdirectory(esn-scratch)
     add_subdirectory(eval-callback)
 
     add_subdirectory(gguf-hash)

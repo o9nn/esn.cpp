@@ -1,6 +1,6 @@
 // Held-out byte-level perplexity benchmark for the ESN inference engine.
 //
-// Loads an ESN GGUF (produced by scripts/esn_training.py --tokenizer byte)
+// Loads an ESN GGUF (produced by llama-esn train, tools/esn)
 // and a text file, and streams the file through the model one byte at a
 // time, accumulating the negative log-likelihood of each next byte under
 // the model's predicted distribution. Reports:

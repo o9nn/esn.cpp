@@ -271,7 +271,7 @@ void llama_hparams::validate_esn_params() const {
         throw std::invalid_argument(
             "ESN: this model uses an output-feedback definition that its training "
             "did not match (esn.feedback_token is not set); retrain it with "
-            "scripts/esn_training.py");
+            "llama-esn train (tools/esn)");
     }
 
     // noise_level must be non-negative

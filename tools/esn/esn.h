@@ -17,7 +17,7 @@
 // pre-activation gets from the input token. Only W_out is trained. This is
 // the recurrence of llm_build_esn in src/llama-model.cpp, and every matrix
 // product rounds its vector operand as ggml's CPU backend does, so logits
-// agree with llama.cpp's to float rounding (tests/test-esn-scratch.cpp).
+// agree with llama.cpp's to float rounding (tests/test-esn-trainer.cpp).
 
 #pragma once
 
@@ -44,7 +44,7 @@
 #include <utility>
 #include <vector>
 
-namespace esn_scratch {
+namespace esn {
 
 constexpr float RMS_EPS = 1e-6f; // esn.attention.layer_norm_rms_epsilon
 
@@ -985,7 +985,7 @@ struct model {
                 res[i] = (float) gen.normal();
             }
         }
-        const double radius = esn_scratch::spectral_radius(sparse_matrix::from_dense(res.data(), R, R), pool);
+        const double radius = esn::spectral_radius(sparse_matrix::from_dense(res.data(), R, R), pool);
         // a (nearly) nilpotent W_res has no radius to rescale
         if (!(radius > 1e-6)) {
             throw std::runtime_error("the reservoir has spectral radius 0: "
@@ -2246,8 +2246,8 @@ inline train_result train_online(model & m, const std::vector<int32_t> & tokens,
 }
 
 //
-// JSON configs: one flat object, the keys of scripts/esn_training.py's
-// ESNConfig (--config / --save-config)
+// JSON configs: one flat object, with the keys of the ESNConfig of the former
+// Python trainer, so its configs still load (--config / --save-config)
 //
 
 struct json_value {
@@ -2673,7 +2673,7 @@ inline std::vector<uint8_t> read_file(const std::string & path) {
     return data;
 }
 
-// Loads an ESN written by save_gguf, scripts/esn_training.py or
+// Loads an ESN written by save_gguf, the former Python trainer or
 // llama-quantize, with F32, F16, Q8_0 or Q4_0 tensors. Anything else is an
 // error, as are models llama.cpp itself would refuse.
 inline model load_gguf(const std::string & path) {
@@ -2907,4 +2907,4 @@ inline model load_gguf(const std::string & path) {
     return m;
 }
 
-} // namespace esn_scratch
+} // namespace esn
