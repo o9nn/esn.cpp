@@ -402,9 +402,10 @@ End-to-end inference coverage (`tests/test-esn-inference.cpp`):
 Two trainers write the same GGUF format:
 
 - `examples/esn-scratch`: C++11 and the standard library only, see its
-  [README](../examples/esn-scratch/README.md)
-- `scripts/esn_training.py`: needs numpy; also does online training and F16 or
-  quantized reservoirs
+  [README](../examples/esn-scratch/README.md). It also runs, evaluates and
+  adapts models (`learn`: predict each token, then learn it) and reads
+  F16/Q8_0/Q4_0 files, including those of `llama-quantize`
+- `scripts/esn_training.py`: needs numpy
 
 ```bash
 build/bin/llama-esn-scratch train corpus.txt model.gguf --reservoir-size 1024
