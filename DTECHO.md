@@ -188,7 +188,7 @@ The base ESN implementation in esn.cpp provides:
 - ✅ Single-layer reservoir inference
 - ✅ GGUF model format support
 - ✅ Integration with llama.cpp ecosystem
-- ✅ Training utility (scripts/esn_training.py)
+- ✅ Trainer (`llama-esn`, tools/esn)
 
 ### Roadmap to Deep Tree Echo
 
@@ -205,7 +205,7 @@ Phase 2: Hardened Baseline ✅
 
 Phase 3: Online Learning Primitives ✅
 ├── esn_online_* hyperparameters (GGUF + hparams)
-├── RLS and SGD algorithms in scripts/esn_training.py
+├── RLS and SGD training in llama-esn (tools/esn)
 └── llama_esn_feedback_event / llama_esn_online_params API stubs
 
 Phase 4: Synchronous Infer-Train Loop 🔄

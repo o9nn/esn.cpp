@@ -19428,7 +19428,7 @@ public:
 //   - Optional input and reservoir bias tensors
 //   - Leaky integration via leaking_rate
 //
-// Features set at training time (via scripts/esn_training.py), not needed in
+// Features set at training time (by llama-esn, tools/esn), not needed in
 // the inference path:
 //   - esn_noise_level: noise injection during training for regularization
 //   - esn_spectral_radius / esn_sparsity: baked into W_res at training time
@@ -19441,7 +19441,7 @@ struct llm_build_esn : public llm_graph_context_mamba {
         switch (activation_type) {
             case 1:  // sigmoid
                 return ggml_sigmoid(ctx0, x);
-            case 2:  // leaky_relu, same 0.01 slope as scripts/esn_training.py
+            case 2:  // leaky_relu, same 0.01 slope as the trainer (tools/esn)
                 return ggml_leaky_relu(ctx0, x, 0.01f, false);
             default: // 0 = tanh (default)
                 return ggml_tanh(ctx0, x);
@@ -19479,7 +19479,7 @@ struct llm_build_esn : public llm_graph_context_mamba {
         // does not depend on the state, so it is computed for all timesteps
         // at once. y(t-1), the one-hot of the token emitted at t-1, is this
         // step's input token: the sampled token in generation and the true
-        // one in training (teacher forcing), so scripts/esn_training.py runs
+        // one in training (teacher forcing), so the trainer (tools/esn) runs
         // the same recurrence.
         //
         // With token inputs the drive depends on the token alone, and a model

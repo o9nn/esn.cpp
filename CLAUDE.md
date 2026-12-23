@@ -25,7 +25,8 @@ x(t+1) = (1-α) * x(t) + α * tanh(W_res * x(t) + W_in * u(t))
 - `src/llama-esn.{h,cpp}` - Online readout adaptation (`llama_esn_*` API)
 - `tests/test-esn.cpp` - ESN architecture tests
 - `tests/test-esn-online.cpp` - Online adaptation tests (ridge/RLS/SGD, reset)
-- `scripts/esn_training.py` - Python utility for ESN training and GGUF creation
+- `tools/esn/` - `llama-esn`, the ESN trainer: training (ridge/RLS/SGD, F16/Q8_0/Q4_0 reservoirs), runtime, `llama_esn_*`-style online adaptation, GGUF I/O; C++11 standard library only, keep it so (`esn.h` holds the implementation)
+- `tests/test-esn-trainer.cpp` - Checks `tools/esn` against known answers, ggml's formats, `llm_build_esn` and `llama_esn_*`
 
 ### ESN Hyperparameters
 
@@ -111,36 +112,45 @@ assert(info.layer == LLM_TENSOR_LAYER_REPEATING);
 
 ## Training ESN Models
 
-Use the Python training utility:
+Use `llama-esn` (`tools/esn`, C++11, no dependencies; see its README):
 
 ```bash
-# Basic training (--train-data is required unless --init-only)
-python scripts/esn_training.py --reservoir-size 1024 --train-data corpus.txt --output model.gguf
+cmake --build build --target llama-esn
 
-# With custom config
-python scripts/esn_training.py --config config.json
+# Basic training on a text file (byte-level next-token prediction)
+build/bin/llama-esn train corpus.txt model.gguf --reservoir-size 1024
+
+# With a JSON config (later options override it)
+build/bin/llama-esn train corpus.txt model.gguf --config config.json
 
 # Initialize only (no training)
-python scripts/esn_training.py --init-only --output untrained.gguf
+build/bin/llama-esn init untrained.gguf
 
-# Large reservoir: pick λ on held-out data, store W_res as Q4_0 (f16 and
-# q8_0 also work; the readout is trained on the rounded reservoir)
-python scripts/esn_training.py --reservoir-size 8192 --reg-grid 1,10,100,1000 \
-    --outtype q4_0 --train-data corpus.txt --output model.gguf
+# Large reservoir stored as Q4_0 (f16 and q8_0 also work; the readout is
+# trained on the rounded reservoir)
+build/bin/llama-esn train corpus.txt model.gguf --reservoir-size 8192 --outtype q4_0
+
+# Evaluate, sample, adapt online while reading, benchmark
+build/bin/llama-esn eval model.gguf held-out.txt
+build/bin/llama-esn generate model.gguf "prompt" -n 200
+build/bin/llama-esn learn model.gguf text.txt --save adapted.gguf
+build/bin/llama-esn bench model.gguf
 ```
 
-`esn_training.py` stores each token's whole input drive as `esn_input_table`
+`llama-esn` stores each token's whole input drive as `esn_input_table`
 (`--no-input-table` to omit it); with token inputs the graph reads it instead
 of computing W_in·E + biases + feedback. The CPU `tanh`/`sigmoid` are
 branch-free so they vectorize (`tests/test-esn-activations.cpp` checks them).
 
 `--save-online-metadata` enables the runtime `llama_esn_*` online readout
-adaptation for the exported model; least-squares readouts also record
-`esn.output_temperature`, which the C++ ridge/RLS updates need.
+adaptation for the exported model (`--adapt-mode`, `--adapt-reg` 1000,
+`--adapt-lr` 1e-3); least-squares readouts also record
+`esn.output_temperature`, which the ridge/RLS updates need.
 
-Batch training holds out `--val-fraction` (default 10%) of the sequences to
-pick λ from `--reg-grid` and to fit a softmax temperature that is folded into
-`W_out` (disable with `--no-calibrate`).
+Training holds out `--val-fraction` (default 10%) of the sequences to pick λ
+from `--reg-grid` and to fit a softmax temperature that is folded into
+`W_out` (disable with `--no-calibrate`). `--online --online-mode rls|sgd`
+trains sample by sample instead.
 
 ## Common Tasks
 
@@ -171,7 +181,7 @@ ESN is recognized as recurrent via `llm_arch_is_recurrent()`. To add similar:
 
 Current limitations and planned improvements:
 
-1. **Infer-train loop in CLI/server** - The `llama_esn_*` API exists; no tool drives it yet
+1. **Infer-train loop in llama-cli/llama-server** - `llama-esn learn` runs one over a text; the llama.cpp tools do not drive `llama_esn_*` yet
 2. **Hierarchical ESNs** - Multi-layer reservoir architectures (keys reserved; refused at load)
 3. **Adaptive Parameters** - Dynamic leaking rate and spectral radius
 4. **Sparse Operations** - Optimized sparse matrix ops for reservoir

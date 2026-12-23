@@ -51,11 +51,11 @@ Proprioceptive signals are routed through the `llama_esn_feedback_event` API and
 | Capability | Current Status | Target (ESLLM) |
 |-----------|---------------|----------------|
 | Single-layer ESN inference | ✅ Implemented | ✅ Keep |
-| Batch ridge regression training | ✅ Python utility | ✅ Keep |
-| Online ridge / RLS / SGD readout adaptation | ✅ Python utility and C++ runtime (`llama_esn_update_readout`) | ✅ Keep |
+| Batch ridge regression training | ✅ `llama-esn train` (C++11, `tools/esn`) | ✅ Keep |
+| Online ridge / RLS / SGD readout adaptation | ✅ `llama-esn train --online` and the runtime (`llama_esn_update_readout`) | ✅ Keep |
 | Parameter validation at load | ✅ Implemented | ✅ Keep |
 | Proprioceptive feedback API | ✅ Implemented (`src/llama-esn.cpp`, `tests/test-esn-online.cpp`) | ✅ Keep |
-| Synchronous infer-train loop in CLI/server | ❌ Not yet (the API supports it) | 🎯 Phase 4 |
+| Synchronous infer-train loop in CLI/server | 🔄 `llama-esn learn` over a text; not in llama-cli/llama-server | 🎯 Phase 4 |
 | Hierarchical reservoir (DTE) | ❌ Keys reserved; models that set them are refused at load | 🎯 Phase 6 |
 | ESN–Transformer hybrid | ❌ Not yet | 🎯 Phase 7 |
 | Drift detection + rollback | ❌ Not yet | 🎯 Phase 8 |
@@ -105,7 +105,7 @@ Proprioceptive signals are routed through the `llama_esn_feedback_event` API and
 
 ## Phase 3 — Online Learning Primitives ✅ (completed)
 
-**Goal**: Provide a complete, end-to-end substrate for online readout adaptation that can be driven from both Python (training scripts) and C++ (runtime).
+**Goal**: Provide a complete, end-to-end substrate for online readout adaptation that can be driven both at training time (`llama-esn`) and at runtime (`llama_esn_*`).
 
 ### 3.1 New Hyperparameters
 
@@ -122,25 +122,23 @@ All of the following are loaded from GGUF metadata and fall back to safe default
 | `esn.freeze_reservoir` | `esn_freeze_reservoir` | true | Lock W_res/W_in |
 | `esn.replay_window` | `esn_replay_window` | 256 | Sliding window size |
 
-### 3.2 Python Online Training Utility
+### 3.2 Online Training (`llama-esn`)
 
-`scripts/esn_training.py` supports:
+`llama-esn train` (`tools/esn`, C++11 standard library only) supports:
 
 ```bash
 # RLS online training (efficient for sequential adaptation)
-python scripts/esn_training.py --reservoir-size 1024 --train-data corpus.txt --online --online-mode rls \
-    --forgetting-factor 0.999 --save-online-metadata --output esllm.gguf
+llama-esn train corpus.txt esllm.gguf --reservoir-size 1024 --online --online-mode rls \
+    --forgetting-factor 0.999 --save-online-metadata
 
 # SGD online training (standard gradient descent)
-python scripts/esn_training.py --reservoir-size 1024 --train-data corpus.txt --online --online-mode sgd \
-    --online-lr 1e-4 --weight-decay 1e-5 --output esllm_sgd.gguf
+llama-esn train corpus.txt esllm_sgd.gguf --reservoir-size 1024 --online --online-mode sgd \
+    --online-lr 1e-3 --weight-decay 1e-5
 ```
 
-Key classes:
-- `ESN.init_rls()` — initialises the RLS inverse correlation matrix P = (1/λ)I
-- `ESN.rls_update(state, target)` — one online RLS step (O(R²))
-- `ESN.sgd_update(state, target)` — one online SGD step (O(V·R))
-- `ESN.online_train_sequence(...)` — process a complete token sequence online
+In `tools/esn/esn.h`:
+- `train_online()` — RLS from the initial readout with P = I / λ and forgetting (O(R²) per sample), then temperature calibration on held-out sequences; or SGD on cross-entropy (O(V·R) per sample)
+- `context` — the runtime: sequences, state save/restore, and feedback-driven readout updates with the semantics and return codes of `llama_esn_*`
 
 ### 3.3 C++ API
 
@@ -403,7 +401,7 @@ All ESN-specific APIs are declared in the `include/llama.h` ESN section:
 
 New CI checks:
 - `test-esn` runs on every PR (already in `tests/CMakeLists.txt`)
-- Python lint + type check for `scripts/esn_training.py`
+- `test-esn-trainer` checks the trainer against llama.cpp on every PR
 - Integration test: create ESN GGUF → load → run test-esn → run online training sequence
 
 ---
@@ -419,7 +417,7 @@ New CI checks:
 | `src/llama-model.cpp` | 2, 3 | Load new hparams, call validation |
 | `include/llama.h` | 4, 5, 10 | Full ESN API surface |
 | `tests/test-esn.cpp` | 2 | 23 comprehensive tests |
-| `scripts/esn_training.py` | 3 | RLS + SGD online training, GGUF metadata |
+| `tools/esn/` | 3, 4 | Trainer (ridge, RLS, SGD), GGUF metadata, `learn` loop |
 | `docs/esn.md` | 1 | ESLLM contract, invariants, online training |
 | `docs/esllm-roadmap.md` | 1 | This document |
 | `DTECHO.md` | 1, 6 | Updated DTE roadmap and progress |
