@@ -26,6 +26,8 @@ x(t+1) = (1-α) * x(t) + α * tanh(W_res * x(t) + W_in * u(t))
 - `tests/test-esn.cpp` - ESN architecture tests
 - `tests/test-esn-online.cpp` - Online adaptation tests (ridge/RLS/SGD, reset)
 - `scripts/esn_training.py` - Python utility for ESN training and GGUF creation
+- `examples/esn-scratch/` - Dependency-free trainer and runtime (C++11 standard library only; keep it so)
+- `tests/test-esn-scratch.cpp` - Checks esn-scratch against known answers and `llm_build_esn`
 
 ### ESN Hyperparameters
 

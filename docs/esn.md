@@ -254,7 +254,8 @@ ESNs exhibit favorable scaling properties:
 
 ### Current Limitations
 
-1. **Training**: Only inference is implemented; training requires external tools
+1. **Training**: models are trained offline, with `examples/esn-scratch` (C++11, no
+   dependencies) or `scripts/esn_training.py`; at runtime only the readout adapts
 2. **Initialization**: Reservoir weights should satisfy echo state property
 3. **Hyperparameter Sensitivity**: Performance depends critically on spectral radius
 4. **Limited Context**: No explicit attention mechanism for long-range dependencies
@@ -398,7 +399,18 @@ End-to-end inference coverage (`tests/test-esn-inference.cpp`):
 
 ## Training ESN Models
 
-ESN training is provided via a Python utility in `scripts/esn_training.py`:
+Two trainers write the same GGUF format:
+
+- `examples/esn-scratch`: C++11 and the standard library only, see its
+  [README](../examples/esn-scratch/README.md)
+- `scripts/esn_training.py`: needs numpy; also does online training and F16 or
+  quantized reservoirs
+
+```bash
+build/bin/llama-esn-scratch train corpus.txt model.gguf --reservoir-size 1024
+```
+
+The rest of this section describes the Python utility:
 
 ```bash
 # Install dependencies
